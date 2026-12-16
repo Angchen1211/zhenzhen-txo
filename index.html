@@ -34,8 +34,8 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}th,td{te
 <main>
 <section class="card">
 <h2>01｜匯入每日選擇權資料</h2>
-<p>選擇期交所 JSON 檔案（支援 .json、.txt）。資料只在目前瀏覽器頁面內處理，不會自動上傳至伺服器。</p>
-<input id="file" type="file" accept=".json,.txt,application/json">
+<p>選擇期交所下載的 CSV，或 JSON／TXT 檔案。資料只在目前瀏覽器頁面內處理，不會自動上傳至伺服器。</p>
+<input id="file" type="file" accept=".csv,.json,.txt,text/csv,application/json">
 <div class="row" style="margin-top:10px"><button id="run">匯入並執行測試</button><button class="secondary" id="clear">清除資料</button></div>
 <div id="fileStatus" style="margin-top:10px"></div>
 <div class="fieldgrid">
@@ -48,7 +48,7 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}th,td{te
 
 <section id="reportA" class="card">
 <h2>02｜A 版：純籌碼分析</h2>
-<div id="summary" class="muted">請先匯入 JSON 資料。</div>
+<div id="summary" class="muted">請先匯入 CSV／JSON 資料。</div>
 <div id="kpis" class="kpis" style="margin-top:12px"></div>
 <div id="walls"></div>
 <div id="expiryFocus"></div>
@@ -84,6 +84,22 @@ const $=id=>document.getElementById(id);
 const n=v=>{if(v===null||v===undefined||String(v).trim()===""||String(v).trim()==="-")return null;let x=Number(String(v).replace(/,/g,""));return Number.isFinite(x)?x:null};
 const fmt=v=>v===null||v===undefined?"—":Number(v).toLocaleString("zh-TW",{maximumFractionDigits:2});
 function setStatus(msg,kind="status"){$("fileStatus").innerHTML=`<div class="${kind}">${msg}</div>`}
+function parseCSV(text){
+ const rows=[];let row=[],field="",quoted=false;
+ text=text.replace(/^\uFEFF/,"");
+ for(let i=0;i<text.length;i++){const ch=text[i],next=text[i+1];
+  if(quoted){if(ch==='"'&&next==='"'){field+='"';i++}else if(ch==='"'){quoted=false}else field+=ch}
+  else if(ch==='"'){quoted=true}else if(ch===','){row.push(field);field=""}else if(ch==='\n'){row.push(field);if(row.some(v=>v.trim()!==""))rows.push(row);row=[];field=""}else if(ch==='\r'){/* ignore CR */}else field+=ch;
+ }
+ row.push(field);if(row.some(v=>v.trim()!==""))rows.push(row);
+ if(rows.length<2)throw new Error("CSV 沒有可讀取的資料列。");
+ const headers=rows[0].map(x=>x.trim());
+ const aliases={Date:["交易日期","Date"],Contract:["契約","Contract"],"ContractMonth(Week)": ["到期月份(週別)","ContractMonth(Week)"],StrikePrice:["履約價","StrikePrice"],CallPut:["買賣權","CallPut"],Open:["開盤價","Open"],High:["最高價","High"],Low:["最低價","Low"],Close:["收盤價","Close"],Volume:["成交量","Volume"],SettlementPrice:["結算價","SettlementPrice"],OpenInterest:["未沖銷契約數","OpenInterest"],BestBid:["最後最佳買價","BestBid"],BestAsk:["最後最佳賣價","BestAsk"],TradingSession:["交易時段","TradingSession"],"契約到期日":["契約到期日"]};
+ const index={};for(const [key,names] of Object.entries(aliases)){const ix=headers.findIndex(h=>names.includes(h));if(ix>=0)index[key]=ix}
+ const required=["Date","Contract","ContractMonth(Week)","StrikePrice","CallPut","Volume","OpenInterest","TradingSession"];
+ const missing=required.filter(k=>index[k]===undefined);if(missing.length)throw new Error("CSV 缺少必要欄位："+missing.join("、"));
+ return rows.slice(1).map(cols=>{const obj={};for(const [key,ix] of Object.entries(index)){let v=(cols[ix]??"").trim();if(key==="Date")v=v.replace(/\//g,"-");if(key==="ContractMonth(Week)")v=v.trim();obj[key]=v}return obj});
+}
 function groupBy(arr,fn){const m=new Map();for(const x of arr){const k=fn(x);if(!m.has(k))m.set(k,[]);m.get(k).push(x)}return m}
 function sum(arr,key){return arr.reduce((a,r)=>a+(n(r[key])??0),0)}
 function strikeOI(arr){const m=new Map();for(const r of arr){const k=n(r.StrikePrice),v=n(r.OpenInterest);if(k===null||v===null)continue;m.set(k,(m.get(k)||0)+v)}return [...m].map(([strike,oi])=>({strike,oi})).sort((a,b)=>b.oi-a.oi||a.strike-b.strike)}
@@ -91,26 +107,12 @@ function maxWall(arr){const ranked=strikeOI(arr);if(!ranked.length)return null;c
 function nthWeekdayUTC(y,m,weekday,nth){const d=new Date(Date.UTC(y,m-1,1));const shift=(weekday-d.getUTCDay()+7)%7;d.setUTCDate(1+shift+7*(nth-1));return d}
 function dateISO(d){return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`}
 function expiryInfo(code,rows){
- const codeText=String(code||'').trim().toUpperCase();
- const m=codeText.match(/^(\d{4})(\d{2})(?:([WF])(\d))?$/);
- if(!m)return null;
- const type=!m[3]?'月選':m[3]==='W'?'週三':'週五';
- const sample=rows.find(r=>String(r['ContractMonth(Week)']||'').trim().toUpperCase()===codeText)||{};
- for(const key of ['契約到期日','ContractExpiryDate','ExpiryDate','ExpirationDate','ContractExpirationDate']){
-  const raw=sample[key];
-  if(raw&&raw!=='-'){
-   const digits=String(raw).replace(/[^0-9]/g,'');
-   if(digits.length>=8){
-    const iso=`${digits.slice(0,4)}-${digits.slice(4,6)}-${digits.slice(6,8)}`;
-    return {code:codeText,type,iso,estimated:false};
-   }
-  }
- }
- const y=Number(m[1]),mo=Number(m[2]);let d;
- if(!m[3])d=nthWeekdayUTC(y,mo,3,3);
- else if(m[3]==='W')d=nthWeekdayUTC(y,mo,3,Number(m[4]));
- else d=nthWeekdayUTC(y,mo,5,Number(m[4]));
- return {code:codeText,type,iso:dateISO(d),estimated:true};
+ const sample=rows.find(r=>String(r['ContractMonth(Week)']||'')===String(code))||{};
+ for(const key of ['契約到期日','ContractExpiryDate','ExpiryDate','ExpirationDate','ContractExpirationDate']){const raw=sample[key];if(raw&&raw!=='-'){const digits=String(raw).replace(/[^0-9]/g,'');if(digits.length>=8){const iso=`${digits.slice(0,4)}-${digits.slice(4,6)}-${digits.slice(6,8)}`;return {code,type:/^\d{6}$/.test(code)?'月選':String(code).includes('W')?'週三':'週五',iso,estimated:false}}}}
+ const m=String(code).match(/^(\d{4})(\d{2})(?:([WF])(\d))?$/);if(!m)return null;
+ const y=Number(m[1]),mo=Number(m[2]);let d,type;
+ if(!m[3]){d=nthWeekdayUTC(y,mo,3,3);type='月選'}else if(m[3]==='W'){d=nthWeekdayUTC(y,mo,3,Number(m[4]));type='週三'}else{d=nthWeekdayUTC(y,mo,5,Number(m[4]));type='週五'}
+ return {code,type,iso:dateISO(d),estimated:true};
 }
 function maxPain(rows){const calls=rows.filter(r=>r.CallPut==="買權"),puts=rows.filter(r=>r.CallPut==="賣權");const strikes=[...new Set(rows.map(r=>n(r.StrikePrice)).filter(x=>x!==null))].sort((a,b)=>a-b);if(!strikes.length)return null;let best=null;for(const s of strikes){let payout=0;for(const r of calls){const k=n(r.StrikePrice),oi=n(r.OpenInterest)||0;payout+=Math.max(s-k,0)*oi}for(const r of puts){const k=n(r.StrikePrice),oi=n(r.OpenInterest)||0;payout+=Math.max(k-s,0)*oi}if(best===null||payout<best.payout)best={strike:s,payout}}return best}
 function render(){
@@ -129,10 +131,8 @@ function render(){
  const nearestWed=expiryGroups.find(x=>x.type==='週三')||null;
  const nearestFri=expiryGroups.find(x=>x.type==='週五')||null;
  const nearestWeekly=[nearestWed,nearestFri].filter(Boolean).sort((a,b)=>a.iso.localeCompare(b.iso))[0]||null;
- const focus=[
-  {label:'近月月選',item:nearestMonthly},
-  {label:'最近到期週選（週三／週五擇一）',item:nearestWeekly}
- ].filter(x=>x.item);
+ const focus=[{label:'近月月選',item:nearestMonthly},{label:'最近到期週選',item:nearestWeekly}].filter(x=>x.item);
+ const weeklyNote=nearestWeekly?`最近到期週選依未到期的週三／週五合約到期日排序；本次選取 ${nearestWeekly.code}（${nearestWeekly.iso}）。`: '目前沒有找到尚未到期的週選合約。';
  function wallSummary(item,side){if(!item)return '—';const w=maxWall(item.rows.filter(r=>r.TradingSession==='一般'&&r.CallPut===side));return w?`${w.strikes.map(fmt).join(' / ')}（OI ${fmt(w.oi)}）`:'OI 資料不足'}
  function topSummary(item,side){if(!item)return '';const w=maxWall(item.rows.filter(r=>r.TradingSession==='一般'&&r.CallPut===side));return w&&w.top.length?`<small class="muted">前三大：${w.top.map(x=>`${fmt(x.strike)}（${fmt(x.oi)}）`).join('、')}</small>`:'<small class="muted">前三大 OI 不足</small>'}
  const total=rawRows.length, missing=txoRows.filter(r=>!r.Date||!r["ContractMonth(Week)"]||!r.CallPut||!r.TradingSession).length;
@@ -146,45 +146,29 @@ function render(){
  let rows=[];
  for(const [month,rs] of [...months.entries()].sort((a,b)=>a[0].localeCompare(b[0]))){const c=rs.filter(r=>r.CallPut==="買權"),p=rs.filter(r=>r.CallPut==="賣權");const cwall=maxWall(c),pwall=maxWall(p),mp=maxPain(rs);rows.push({month, count:rs.length,co:sum(c,"OpenInterest"),po:sum(p,"OpenInterest"),cw:cwall?.strikes.map(fmt).join("/")||"—",pw:pwall?.strikes.map(fmt).join("/")||"—",mp:mp?fmt(mp.strike):"—"})}
  $("expiry").innerHTML=`<h3>各到期月份分析（一般盤 OI）</h3><div class="tablewrap"><table><thead><tr><th>到期月份</th><th>筆數</th><th>Call OI</th><th>Put OI</th><th>Call Wall</th><th>Put Wall</th><th>Max Pain</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.month}</td><td>${fmt(r.count)}</td><td>${fmt(r.co)}</td><td>${fmt(r.po)}</td><td>${r.cw}</td><td>${r.pw}</td><td>${r.mp}</td></tr>`).join("")}</tbody></table></div>`;
-  const wallDistance=(a,b,side)=>{
-   if(!a||!b)return null;
-   const wa=maxWall(a.rows.filter(r=>r.TradingSession==="一般"&&r.CallPut===side));
-   const wb=maxWall(b.rows.filter(r=>r.TradingSession==="一般"&&r.CallPut===side));
-   if(!wa||!wb)return null;
-   return Math.min(...wa.strikes.flatMap(v=>wb.strikes.map(w=>Math.abs(v-w))));
-  };
-  const callGap=wallDistance(nearestMonthly,nearestWeekly,"買權");
-  const putGap=wallDistance(nearestMonthly,nearestWeekly,"賣權");
-  const gapLabel=v=>v===null?"資料不足":v===0?"完全重疊":v<=100?"高度接近":v<=300?"接近":"距離較遠";
-  $("expiryFocus").innerHTML=`<h3>近月月選／最近到期週選籌碼牆</h3>
-  <p>以資料基準日 ${dates.join("、")||"—"} 為準，只納入到期日晚於基準日的合約。週三與週五週選合約依實際（或推估）到期日排序，只選最近的一個；同一合約只顯示一次。</p>
-  <div class="tablewrap"><table><thead><tr><th>分類</th><th>合約</th><th>到期日</th><th>Call Wall</th><th>Put Wall</th></tr></thead><tbody>
-  ${focus.map(x=>{const it=x.item;return `<tr><td>${x.label}</td><td>${it.code}</td><td>${it.iso}${it.estimated?"（推估）":""}</td><td>${wallSummary(it,"買權")}</td><td>${wallSummary(it,"賣權")}</td></tr>`}).join("")}
-  </tbody></table></div>
-  ${focus.map(x=>`<div class="kpi" style="margin-top:8px"><small>${x.label}｜${x.item.code}｜${x.item.iso}${x.item.estimated?"（到期日推估）":""}</small><strong style="font-size:14px">Call OI 前三大</strong>${topSummary(x.item,"買權")}<strong style="font-size:14px;margin-top:8px">Put OI 前三大</strong>${topSummary(x.item,"賣權")}</div>`).join("")}
-  <div class="status" style="margin-top:9px">月選／最近週選 Call Wall 差距：${callGap===null?"—":fmt(callGap)+" 點（"+gapLabel(callGap)+"）"}；Put Wall 差距：${putGap===null?"—":fmt(putGap)+" 點（"+gapLabel(putGap)+"）"}。0 點代表履約價完全重疊；100 點內列為高度接近；101～300 點列為接近。此為系統觀察門檻，並非交易所標準。</div>`;
-  const badNum=txoRows.reduce((a,r)=>a+["StrikePrice","Volume","OpenInterest"].filter(k=>r[k]!==undefined&&r[k]!==""&&r[k]!=="-"&&n(r[k])===null).length,0);
+ $("expiryFocus").innerHTML=`<h3>近月月選／最近到期週選籌碼牆</h3><p>資料基準日：${dates.join("、")||"—"}。只納入到期日晚於資料基準日的合約；若來源檔未含契約到期日，會依代碼推估，遇假日或特殊調整須以期交所公告校正。${weeklyNote}</p><div class="tablewrap"><table><thead><tr><th>分類</th><th>合約</th><th>到期日</th><th>Call Wall</th><th>Put Wall</th></tr></thead><tbody>${focus.map(x=>{const it=x.item;return `<tr><td>${x.label}</td><td>${it.code}</td><td>${it.iso}${it.estimated?"（推估）":""}</td><td>${wallSummary(it,"買權")}</td><td>${wallSummary(it,"賣權")}</td></tr>`}).join("")}</tbody></table></div>${focus.filter(x=>x.item).map(x=>`<div class="kpi" style="margin-top:8px"><small>${x.label}｜${x.item.code}｜${x.item.iso}</small><strong style="font-size:14px">Call OI 前三大</strong>${topSummary(x.item,"買權")}<strong style="font-size:14px;margin-top:8px">Put OI 前三大</strong>${topSummary(x.item,"賣權")}</div>`).join("")}<div class="status" style="margin-top:9px">${nearestMonthly&&nearestWeekly?(()=>{const c=maxWall(nearestMonthly.rows.filter(r=>r.TradingSession==="一般"&&r.CallPut==="買權")),wc=maxWall(nearestWeekly.rows.filter(r=>r.TradingSession==="一般"&&r.CallPut==="買權")),p=maxWall(nearestMonthly.rows.filter(r=>r.TradingSession==="一般"&&r.CallPut==="賣權")),wp=maxWall(nearestWeekly.rows.filter(r=>r.TradingSession==="一般"&&r.CallPut==="賣權"));const cc=c&&wc?Math.min(...c.strikes.flatMap(a=>wc.strikes.map(b=>Math.abs(a-b)))):null,pp=p&&wp?Math.min(...p.strikes.flatMap(a=>wp.strikes.map(b=>Math.abs(a-b)))):null;return `月選／最近週選 Call Wall 最小差距：${cc===null?"—":fmt(cc)+" 點"}；Put Wall 最小差距：${pp===null?"—":fmt(pp)+" 點"}。差距 0 點代表履約價重疊。`})():"目前資料不足以同時比較月選與週選。"}</div>`;
+ const badNum=txoRows.reduce((a,r)=>a+["StrikePrice","Volume","OpenInterest"].filter(k=>r[k]!==undefined&&r[k]!==""&&r[k]!=="-"&&n(r[k])===null).length,0);
  $("quality").innerHTML=`<h3>資料品質檢查</h3><div class="${missing||duplicateCount||badNum?"warn":"status"}">必要欄位缺漏：${missing} 筆｜重複資料列：${duplicateCount} 筆｜數字格式異常：${badNum} 欄位。<br>日盤：${general.length.toLocaleString()} 筆｜盤後：${after.length.toLocaleString()} 筆。<br>Call：${txoRows.filter(r=>r.CallPut==="買權").length.toLocaleString()} 筆｜Put：${txoRows.filter(r=>r.CallPut==="賣權").length.toLocaleString()} 筆。</div>`;
  strikeRows=rows;
  reportText=`真真交易學 TXO 籌碼報告\n檔案：${fileName}\n日期：${dates.join(",")}\n總筆數：${total}\nTXO筆數：${txoRows.length}\n成交量統計時段：${session}\nCall Volume：${cv}\nPut Volume：${pv}\nVolume PCR：${cpcr??"N/A"}\nCall OI：${co}\nPut OI：${po}\nOI PCR：${opcr??"N/A"}\nCall Wall：${cw?cw.strikes.join("/"):"N/A"}\nPut Wall：${pw?pw.strikes.join("/"):"N/A"}\n\n各到期月份：\n${rows.map(r=>`${r.month}: CallOI=${r.co}, PutOI=${r.po}, CallWall=${r.cw}, PutWall=${r.pw}, MaxPain=${r.mp}`).join("\n")}`;
 }
 $("run").addEventListener("click",async()=>{
- const f=$("file").files[0];if(!f){setStatus("請先選擇 JSON 檔案。","err");return}
- try{setStatus("正在讀取及檢查資料……");const txt=await f.text();const parsed=JSON.parse(txt);if(!Array.isArray(parsed))throw new Error("JSON 最外層必須是陣列。");rawRows=parsed;txoRows=rawRows.filter(r=>r&&r.Contract==="TXO");fileName=f.name;
+ const f=$("file").files[0];if(!f){setStatus("請先選擇 CSV、JSON 或 TXT 檔案。","err");return}
+ try{setStatus("正在讀取及檢查資料……");const txt=await f.text();const isCSV=/\.csv$/i.test(f.name)||txt.trimStart().startsWith("交易日期,")||txt.trimStart().startsWith("Date,");const parsed=isCSV?parseCSV(txt):JSON.parse(txt);if(!Array.isArray(parsed))throw new Error("JSON 最外層必須是陣列。");rawRows=parsed;txoRows=rawRows.filter(r=>r&&String(r.Contract||"").trim()==="TXO");fileName=f.name;
  if(!txoRows.length)throw new Error("檔案中找不到 Contract=TXO 的資料。");
- const dates=[...new Set(txoRows.map(r=>r.Date).filter(Boolean))];setStatus(`匯入成功：${rawRows.length.toLocaleString()} 筆原始資料；TXO ${txoRows.length.toLocaleString()} 筆；日期 ${dates.join("、")}`);render();
+ const dates=[...new Set(txoRows.map(r=>r.Date).filter(Boolean))];setStatus(`匯入成功（${isCSV?"CSV":"JSON"}）：${rawRows.length.toLocaleString()} 筆原始資料；TXO ${txoRows.length.toLocaleString()} 筆；日期 ${dates.join("、")}`);render();
  }catch(e){setStatus("匯入失敗："+e.message,"err")}
 });
 $("volSession").addEventListener("change",()=>{if(txoRows.length)render()});
-$("clear").addEventListener("click",()=>{rawRows=[];txoRows=[];strikeRows=[];reportText="";$("file").value="";$("summary").textContent="請先匯入 JSON 資料。";$("kpis").innerHTML="";$("walls").innerHTML="";$("expiry").innerHTML="";$("expiryFocus").innerHTML="";$("quality").innerHTML="";$("bOutput").innerHTML="";setStatus("已清除目前資料。","status")});
+$("clear").addEventListener("click",()=>{rawRows=[];txoRows=[];strikeRows=[];reportText="";$("file").value="";$("summary").textContent="請先匯入 CSV／JSON 資料。";$("kpis").innerHTML="";$("walls").innerHTML="";$("expiry").innerHTML="";$("expiryFocus").innerHTML="";$("quality").innerHTML="";$("bOutput").innerHTML="";setStatus("已清除目前資料。","status")});
 document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x===b));$("reportA").classList.toggle("hidden",b.dataset.tab!=="A");$("reportB").classList.toggle("hidden",b.dataset.tab!=="B")}));
 $("makeB").addEventListener("click",()=>{
- if(!txoRows.length){$("bOutput").innerHTML='<div class="err">請先匯入 JSON 資料。</div>';return}
+ if(!txoRows.length){$("bOutput").innerHTML='<div class="err">請先匯入 CSV／JSON 資料。</div>';return}
  const spot=n($("spot").value),trend=$("trend").value,support=$("support").value.trim()||"尚未填寫",resistance=$("resistance").value.trim()||"尚未填寫",tf=$("timeframe").value,bias=$("bias").value;
  const gen=txoRows.filter(r=>r.TradingSession==="一般"),groups=groupBy(gen,r=>r["ContractMonth(Week)"]),baseDate=[...new Set(txoRows.map(r=>r.Date).filter(Boolean))].sort().slice(-1)[0]||"";
  const valid=[...groups.entries()].map(([code,rows])=>{const info=expiryInfo(code,txoRows);return info?{...info,rows}:null}).filter(x=>x&&(!baseDate||x.iso.replace(/-/g,"")>baseDate));
  const monthPick=valid.filter(x=>x.type==="月選").sort((a,b)=>a.iso.localeCompare(b.iso))[0];
- const weekPick=valid.filter(x=>x.type!=="月選").sort((a,b)=>a.iso.localeCompare(b.iso))[0];
+ const weekPick=valid.filter(x=>x.type==="週三"||x.type==="週五").sort((a,b)=>a.iso.localeCompare(b.iso))[0];
  const wallFor=(item,side)=>item?maxWall(item.rows.filter(r=>r.TradingSession==="一般"&&r.CallPut===side)):null;
  const cm=wallFor(monthPick,"買權"),pm=wallFor(monthPick,"賣權"),cw=wallFor(weekPick,"買權"),pw=wallFor(weekPick,"賣權");
  let position="尚未輸入台指期參考價，無法比較現價與籌碼牆。";
