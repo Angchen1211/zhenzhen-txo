@@ -100,6 +100,40 @@ function parseCSV(text){
  const missing=required.filter(k=>index[k]===undefined);if(missing.length)throw new Error("CSV 缺少必要欄位："+missing.join("、"));
  return rows.slice(1).map(cols=>{const obj={};for(const [key,ix] of Object.entries(index)){let v=(cols[ix]??"").trim();if(key==="Date")v=v.replace(/\//g,"-");if(key==="ContractMonth(Week)")v=v.trim();obj[key]=v}return obj});
 }
+
+function normalizeJSONRow(row){
+ if(!row || typeof row!=="object" || Array.isArray(row)) return row;
+ const aliases={
+  Date:["Date","交易日期"],
+  Contract:["Contract","契約"],
+  "ContractMonth(Week)":["ContractMonth(Week)","到期月份(週別)"],
+  StrikePrice:["StrikePrice","履約價"],
+  CallPut:["CallPut","買賣權"],
+  Open:["Open","開盤價"],
+  High:["High","最高價"],
+  Low:["Low","最低價"],
+  Close:["Close","收盤價"],
+  Volume:["Volume","成交量"],
+  SettlementPrice:["SettlementPrice","結算價"],
+  OpenInterest:["OpenInterest","未沖銷契約數"],
+  BestBid:["BestBid","最後最佳買價"],
+  BestAsk:["BestAsk","最後最佳賣價"],
+  TradingSession:["TradingSession","交易時段"],
+  ContractExpiryDate:["ContractExpiryDate","ExpiryDate","ExpirationDate","契約到期日"]
+ };
+ const out={...row};
+ for(const [key,names] of Object.entries(aliases)){
+  const found=names.find(name=>row[name]!==undefined && row[name]!==null && String(row[name]).trim()!=="");
+  if(found!==undefined) out[key]=row[found];
+ }
+ if(out.Date!==undefined) out.Date=String(out.Date).trim().replace(/\//g,"-");
+ if(out.Contract!==undefined) out.Contract=String(out.Contract).trim();
+ if(out["ContractMonth(Week)"]!==undefined) out["ContractMonth(Week)"]=String(out["ContractMonth(Week)"]).trim();
+ if(out.CallPut!==undefined) out.CallPut=String(out.CallPut).trim();
+ if(out.TradingSession!==undefined) out.TradingSession=String(out.TradingSession).trim();
+ return out;
+}
+
 function groupBy(arr,fn){const m=new Map();for(const x of arr){const k=fn(x);if(!m.has(k))m.set(k,[]);m.get(k).push(x)}return m}
 function sum(arr,key){return arr.reduce((a,r)=>a+(n(r[key])??0),0)}
 function strikeOI(arr){const m=new Map();for(const r of arr){const k=n(r.StrikePrice),v=n(r.OpenInterest);if(k===null||v===null)continue;m.set(k,(m.get(k)||0)+v)}return [...m].map(([strike,oi])=>({strike,oi})).sort((a,b)=>b.oi-a.oi||a.strike-b.strike)}
@@ -108,7 +142,7 @@ function nthWeekdayUTC(y,m,weekday,nth){const d=new Date(Date.UTC(y,m-1,1));cons
 function dateISO(d){return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`}
 function expiryInfo(code,rows){
  const sample=rows.find(r=>String(r['ContractMonth(Week)']||'')===String(code))||{};
- for(const key of ['契約到期日','ContractExpiryDate','ExpiryDate','ExpirationDate','ContractExpirationDate']){const raw=sample[key];if(raw&&raw!=='-'){const digits=String(raw).replace(/[^0-9]/g,'');if(digits.length>=8){const iso=`${digits.slice(0,4)}-${digits.slice(4,6)}-${digits.slice(6,8)}`;return {code,type:/^\d{6}$/.test(code)?'月選':String(code).includes('W')?'週三':'週五',iso,estimated:false}}}}
+ for(const key of ['ContractExpiryDate','契約到期日','ExpiryDate','ExpirationDate','ContractExpirationDate']){const raw=sample[key];if(raw&&raw!=='-'){const digits=String(raw).replace(/[^0-9]/g,'');if(digits.length>=8){const iso=`${digits.slice(0,4)}-${digits.slice(4,6)}-${digits.slice(6,8)}`;return {code,type:/^\d{6}$/.test(code)?'月選':String(code).includes('W')?'週三':'週五',iso,estimated:false}}}}
  const m=String(code).match(/^(\d{4})(\d{2})(?:([WF])(\d))?$/);if(!m)return null;
  const y=Number(m[1]),mo=Number(m[2]);let d,type;
  if(!m[3]){d=nthWeekdayUTC(y,mo,3,3);type='月選'}else if(m[3]==='W'){d=nthWeekdayUTC(y,mo,3,Number(m[4]));type='週三'}else{d=nthWeekdayUTC(y,mo,5,Number(m[4]));type='週五'}
@@ -154,7 +188,7 @@ function render(){
 }
 $("run").addEventListener("click",async()=>{
  const f=$("file").files[0];if(!f){setStatus("請先選擇 CSV、JSON 或 TXT 檔案。","err");return}
- try{setStatus("正在讀取及檢查資料……");const txt=await f.text();const isCSV=/\.csv$/i.test(f.name)||txt.trimStart().startsWith("交易日期,")||txt.trimStart().startsWith("Date,");const parsed=isCSV?parseCSV(txt):JSON.parse(txt);if(!Array.isArray(parsed))throw new Error("JSON 最外層必須是陣列。");rawRows=parsed;txoRows=rawRows.filter(r=>r&&String(r.Contract||"").trim()==="TXO");fileName=f.name;
+ try{setStatus("正在讀取及檢查資料……");const txt=await f.text();const isCSV=/\.csv$/i.test(f.name)||txt.trimStart().startsWith("交易日期,")||txt.trimStart().startsWith("Date,");const parsed=isCSV?parseCSV(txt):JSON.parse(txt);if(!Array.isArray(parsed))throw new Error("JSON 最外層必須是陣列。");rawRows=parsed;txoRows=rawRows.map(normalizeJSONRow).filter(r=>r&&String(r.Contract||"").trim().toUpperCase()==="TXO");fileName=f.name;
  if(!txoRows.length)throw new Error("檔案中找不到 Contract=TXO 的資料。");
  const dates=[...new Set(txoRows.map(r=>r.Date).filter(Boolean))];setStatus(`匯入成功（${isCSV?"CSV":"JSON"}）：${rawRows.length.toLocaleString()} 筆原始資料；TXO ${txoRows.length.toLocaleString()} 筆；日期 ${dates.join("、")}`);render();
  }catch(e){setStatus("匯入失敗："+e.message,"err")}
