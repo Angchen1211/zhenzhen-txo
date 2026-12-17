@@ -57,17 +57,34 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}th,td{te
 </section>
 
 <section id="reportB" class="card hidden">
-<h2>03｜B 版：籌碼＋技術分析</h2>
-<p>輸入台指期當前價格與你觀察到的技術結構；系統會將價格位置與選擇權籌碼牆並列，不會假裝取得即時行情。</p>
+<h2>03｜B 版：TXO 籌碼＋台指技術決策分析</h2>
+<p>請輸入你從台指期圖表讀取的資料。系統不連接即時行情；月選、週選與各到期日分開計算，籌碼牆僅為候選區，不直接視為支撐或壓力。</p>
+<h3>一、價格與三時區判讀</h3>
 <div class="fieldgrid">
-<div><label>台指期參考價</label><input id="spot" type="number" placeholder="例如 28000"></div>
-<div><label>大時區方向</label><select id="trend"><option value="未設定">未設定</option><option value="偏多">偏多</option><option value="偏空">偏空</option><option value="區間">區間整理</option></select></div>
-<div><label>技術支撐</label><input id="support" type="text" placeholder="例如 27900、27800"></div>
-<div><label>技術壓力</label><input id="resistance" type="text" placeholder="例如 28100、28200"></div>
-<div><label>主要觀察週期</label><select id="timeframe"><option>15分趨勢／5分結構／1分進場</option><option>60分趨勢／15分結構／5分進場</option><option>自行判讀</option></select></div>
+<div><label>台指期參考價</label><input id="spot" type="number" placeholder="輸入目前／收盤價"></div>
+<div><label>15 分 K 趨勢</label><select id="trend15"><option value="未確認">未確認</option><option value="偏多">偏多（均線排列／斜率向上）</option><option value="偏空">偏空（均線排列／斜率向下）</option><option value="區間">區間整理</option></select></div>
+<div><label>5 分 K 結構</label><select id="structure5"><option value="未確認">未確認</option><option value="偏多">多方結構（高低點墊高）</option><option value="偏空">空方結構（高低點下移）</option><option value="區間">箱型／平台整理</option><option value="衝突">與 15 分趨勢衝突</option></select></div>
+<div><label>1 分 K 進場確認</label><select id="trigger1"><option value="未確認">未確認</option><option value="多方確認">多方確認（突破／回測不破／止跌）</option><option value="空方確認">空方確認（跌破／反彈不過／轉弱）</option><option value="無訊號">尚無有效訊號</option></select></div>
+<div><label>技術支撐價位（逗號分隔）</label><input id="support" type="text" placeholder="例：27900,27800"></div>
+<div><label>技術壓力價位（逗號分隔）</label><input id="resistance" type="text" placeholder="例：28100,28200"></div>
+<div><label>籌碼／技術共振容許差距（點）</label><input id="tolerance" type="number" value="50" min="0"></div>
 <div><label>交易偏好</label><select id="bias"><option value="雙向觀察">雙向觀察</option><option value="只找多方">只找多方</option><option value="只找空方">只找空方</option></select></div>
 </div>
-<button id="makeB" style="width:100%;margin-top:12px">產生 B 版技術整合摘要</button>
+<h3>二、交易計畫價位（未填不代填、不推估）</h3>
+<p>依你的結構自行填入規劃價位；系統會檢查是否完整，並列出進場確認、結構停損及分批停利。</p>
+<div class="fieldgrid">
+<div><label>多方進場價</label><input id="longEntry" type="number" placeholder="選填"></div>
+<div><label>多方結構停損</label><input id="longStop" type="number" placeholder="選填"></div>
+<div><label>多方停利一</label><input id="longT1" type="number" placeholder="選填"></div>
+<div><label>多方停利二</label><input id="longT2" type="number" placeholder="選填"></div>
+<div><label>多方停利三</label><input id="longT3" type="number" placeholder="選填"></div>
+<div><label>空方進場價</label><input id="shortEntry" type="number" placeholder="選填"></div>
+<div><label>空方結構停損</label><input id="shortStop" type="number" placeholder="選填"></div>
+<div><label>空方停利一</label><input id="shortT1" type="number" placeholder="選填"></div>
+<div><label>空方停利二</label><input id="shortT2" type="number" placeholder="選填"></div>
+<div><label>空方停利三</label><input id="shortT3" type="number" placeholder="選填"></div>
+</div>
+<button id="makeB" style="width:100%;margin-top:12px">產生 B 版完整籌碼與技術決策報告</button>
 <div id="bOutput" style="margin-top:12px"></div>
 </section>
 
@@ -79,7 +96,7 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}th,td{te
 <div class="foot">真真交易學 TXO 手機系統｜第一階段測試版。分析僅供研究，不構成投資建議。請核對資料來源、合約月份及交易所規格。</div>
 </main>
 <script>
-let rawRows=[], txoRows=[], strikeRows=[], reportText="", fileName="";
+let rawRows=[], txoRows=[], strikeRows=[], reportText="", bReportText="", fileName="";
 const $=id=>document.getElementById(id);
 const n=v=>{if(v===null||v===undefined||String(v).trim()===""||String(v).trim()==="-")return null;let x=Number(String(v).replace(/,/g,""));return Number.isFinite(x)?x:null};
 const fmt=v=>v===null||v===undefined?"—":Number(v).toLocaleString("zh-TW",{maximumFractionDigits:2});
@@ -194,24 +211,73 @@ $("run").addEventListener("click",async()=>{
  }catch(e){setStatus("匯入失敗："+e.message,"err")}
 });
 $("volSession").addEventListener("change",()=>{if(txoRows.length)render()});
-$("clear").addEventListener("click",()=>{rawRows=[];txoRows=[];strikeRows=[];reportText="";$("file").value="";$("summary").textContent="請先匯入 CSV／JSON 資料。";$("kpis").innerHTML="";$("walls").innerHTML="";$("expiry").innerHTML="";$("expiryFocus").innerHTML="";$("quality").innerHTML="";$("bOutput").innerHTML="";setStatus("已清除目前資料。","status")});
+$("clear").addEventListener("click",()=>{rawRows=[];txoRows=[];strikeRows=[];reportText="";bReportText="";$("file").value="";$("summary").textContent="請先匯入 CSV／JSON 資料。";$("kpis").innerHTML="";$("walls").innerHTML="";$("expiry").innerHTML="";$("expiryFocus").innerHTML="";$("quality").innerHTML="";$("bOutput").innerHTML="";setStatus("已清除目前資料。","status")});
 document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x===b));$("reportA").classList.toggle("hidden",b.dataset.tab!=="A");$("reportB").classList.toggle("hidden",b.dataset.tab!=="B")}));
 $("makeB").addEventListener("click",()=>{
  if(!txoRows.length){$("bOutput").innerHTML='<div class="err">請先匯入 CSV／JSON 資料。</div>';return}
- const spot=n($("spot").value),trend=$("trend").value,support=$("support").value.trim()||"尚未填寫",resistance=$("resistance").value.trim()||"尚未填寫",tf=$("timeframe").value,bias=$("bias").value;
- const gen=txoRows.filter(r=>r.TradingSession==="一般"),groups=groupBy(gen,r=>r["ContractMonth(Week)"]),baseDate=[...new Set(txoRows.map(r=>r.Date).filter(Boolean))].sort().slice(-1)[0]||"";
- const valid=[...groups.entries()].map(([code,rows])=>{const info=expiryInfo(code,txoRows);return info?{...info,rows}:null}).filter(x=>x&&(!baseDate||x.iso.replace(/-/g,"")>baseDate));
- const monthPick=valid.filter(x=>x.type==="月選").sort((a,b)=>a.iso.localeCompare(b.iso))[0];
- const weekPick=valid.filter(x=>x.type==="週三"||x.type==="週五").sort((a,b)=>a.iso.localeCompare(b.iso))[0];
- const wallFor=(item,side)=>item?maxWall(item.rows.filter(r=>r.TradingSession==="一般"&&r.CallPut===side)):null;
- const cm=wallFor(monthPick,"買權"),pm=wallFor(monthPick,"賣權"),cw=wallFor(weekPick,"買權"),pw=wallFor(weekPick,"賣權");
- let position="尚未輸入台指期參考價，無法比較現價與籌碼牆。";
- if(spot!==null){const c=cm?.strikes[0],p=pm?.strikes[0],wc=cw?.strikes[0],wp=pw?.strikes[0];position=`台指參考價 ${fmt(spot)}。最近月選 ${monthPick?monthPick.code+"（"+monthPick.iso+"）":"無"}：Call Wall ${c===undefined?"—":fmt(c)}、Put Wall ${p===undefined?"—":fmt(p)}。最近週選 ${weekPick?weekPick.code+"（"+weekPick.iso+"）":"無"}：Call Wall ${wc===undefined?"—":fmt(wc)}、Put Wall ${wp===undefined?"—":fmt(wp)}。`;const calls=[c,wc].filter(x=>x!==undefined),puts=[p,wp].filter(x=>x!==undefined);if(calls.length)position+=` 現價相對 Call Wall：${calls.map(x=>`${fmt(x)}（${spot>x?"上方":spot<x?"下方":"相同"}）`).join("；")}。`;if(puts.length)position+=` 現價相對 Put Wall：${puts.map(x=>`${fmt(x)}（${spot>x?"上方":spot<x?"下方":"相同"}）`).join("；")}。`;position+="請分別觀察月選與週選籌碼牆，不將兩種到期日混成單一價位；回測／突破仍需 K 棒與成交量確認。"}
- const longText=(trend==="偏多"||trend==="區間")?"多方觀察：等待價格回測技術支撐或 Put OI 密集區，出現止跌 K 棒、量價確認後再評估。":"目前大時區非偏多設定，避免只因 Put OI 大就直接做多。";
- const shortText=(trend==="偏空"||trend==="區間")?"空方觀察：等待價格反彈至技術壓力或 Call OI 密集區，出現轉弱 K 棒、量縮／放量轉弱確認後再評估。":"目前大時區非偏空設定，避免只因 Call OI 大就直接放空。";
- $("bOutput").innerHTML=`<div class="kpi"><small>籌碼與價格位置</small><strong style="font-size:15px">${position}</strong></div><h3>技術結構輸入</h3><p>大時區：<b>${trend}</b>｜週期：${tf}<br>技術支撐：${support}<br>技術壓力：${resistance}<br>交易偏好：${bias}</p><h3>下一步觀察計畫（條件式，不是即時訊號）</h3><p>${bias!=="只找空方"?longText:"依設定暫不列多方計畫。"}</p><p>${bias!=="只找多方"?shortText:"依設定暫不列空方計畫。"}</p><div class="warn" style="padding:10px;border-radius:10px;font-size:12px">此 B 版技術資訊由使用者輸入，系統沒有連接即時台指行情，也不會自動判斷 K 棒或下單。進場、停損、停利需再依實際圖表確認。</div>`;
+ const val=id=>$(id).value.trim(), num=id=>n(val(id));
+ const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+ const spot=num("spot"),trend=val("trend15"),structure=val("structure5"),trigger=val("trigger1"),bias=val("bias");
+ const tolerance=Math.max(0,num("tolerance")??50);
+ const parseLevels=id=>val(id).split(/[，,、\s]+/).map(x=>n(x)).filter(x=>x!==null);
+ const supports=parseLevels("support"),resistances=parseLevels("resistance");
+ const general=txoRows.filter(r=>r.TradingSession==="一般");
+ const volumeSession=$("volSession").value;
+ const volRows=volumeSession==="both"?txoRows:txoRows.filter(r=>r.TradingSession===volumeSession);
+ const baseDate=[...new Set(txoRows.map(r=>r.Date).filter(Boolean))].sort().slice(-1)[0]||"";
+ const expiryGroups=[...groupBy(general,r=>r["ContractMonth(Week)"]).entries()]
+  .map(([code,rows])=>{const info=expiryInfo(code,txoRows);return info?{...info,rows}:null})
+  .filter(x=>x&&(!baseDate||x.iso.replace(/-/g,"")>baseDate))
+  .sort((a,b)=>a.iso.localeCompare(b.iso));
+ const volumeByCode=groupBy(volRows,r=>r["ContractMonth(Week)"]);
+ function sideStats(rows,side){
+  const sr=rows.filter(r=>r.CallPut===side),ranked=strikeOI(sr),total=sum(sr,"OpenInterest");
+  const top=ranked.slice(0,3).map(x=>{const same=sr.filter(r=>n(r.StrikePrice)===x.strike);return {strike:x.strike,oi:x.oi,volume:sum(same,"Volume"),share:total?x.oi/total*100:0}});
+  return {total,totalVol:sum(sr,"Volume"),ranked,top,wall:ranked.length?ranked[0]:null,top3Share:total?top.reduce((a,x)=>a+x.oi,0)/total*100:null};
+ }
+ const allExpiryCards=expiryGroups.map(item=>{
+  const c=sideStats(item.rows,"買權"),p=sideStats(item.rows,"賣權"),vrs=volumeByCode.get(item.code)||[];
+  const cv=sum(vrs.filter(r=>r.CallPut==="買權"),"Volume"),pv=sum(vrs.filter(r=>r.CallPut==="賣權"),"Volume"),mp=maxPain(item.rows);
+  const topHTML=(x,label)=>`<h4>${label} OI 前三大履約價</h4>${x.top.length?`<div class="tablewrap"><table><thead><tr><th>排名</th><th>履約價</th><th>OI</th><th>單檔占比</th><th>成交量</th></tr></thead><tbody>${x.top.map((z,i)=>`<tr><td>${i+1}</td><td>${fmt(z.strike)}</td><td>${fmt(z.oi)}</td><td>${z.share.toFixed(2)}%</td><td>${fmt(z.volume)}</td></tr>`).join("")}</tbody></table></div>`:"<p>無法判定：OI 資料不足。</p>"}`;
+  return `<div class="kpi" style="margin-top:10px"><small>${item.type}｜${esc(item.code)}｜到期日 ${item.iso}${item.estimated?"（代碼推估，請核對期交所公告）":""}</small>
+   <div class="kpis" style="margin-top:8px"><div class="kpi"><small>Call OI</small><strong>${fmt(c.total)}</strong><small>Call Wall 候選：${c.wall?fmt(c.wall.strike):"無法判定"}</small></div><div class="kpi"><small>Put OI</small><strong>${fmt(p.total)}</strong><small>Put Wall 候選：${p.wall?fmt(p.wall.strike):"無法判定"}</small></div><div class="kpi"><small>Call 成交量</small><strong>${fmt(cv)}</strong></div><div class="kpi"><small>Put 成交量</small><strong>${fmt(pv)}</strong></div></div>
+   <p>Call OI 前三大集中度：${c.top3Share===null?"無法判定":c.top3Share.toFixed(2)+"%"}；Put OI 前三大集中度：${p.top3Share===null?"無法判定":p.top3Share.toFixed(2)+"%"}。Max Pain：${mp?fmt(mp.strike):"無法判定"}（僅為 OI 模型估算，不代表價格預測）。</p>
+   ${topHTML(c,"Call")}${topHTML(p,"Put")}<p class="warn" style="padding:8px;border-radius:8px">本到期日獨立計算，未與其他到期日合併。Call／Put Wall 是 OI 最大履約價候選，不可直接認定為支撐／壓力。</p></div>`;
+ }).join("");
+ function nearestResonance(wall,levels){
+  if(!wall||!levels.length)return "無法判定（缺少籌碼牆或技術價位）";
+  const matches=levels.map(level=>({level,diff:Math.abs(level-wall.strike)})).filter(x=>x.diff<=tolerance).sort((a,b)=>a.diff-b.diff);
+  return matches.length?matches.map(x=>`${fmt(wall.strike)} 籌碼候選區 ↔ 技術價 ${fmt(x.level)}（差 ${fmt(x.diff)} 點）`).join("；"):"目前沒有落在容許差距內的重疊區";
+ }
+ const resonance=expiryGroups.map(item=>{
+  const c=sideStats(item.rows,"買權").wall,p=sideStats(item.rows,"賣權").wall;
+  return `<p><b>${esc(item.code)}（${item.type}）</b><br>Call 候選牆／技術壓力共振：${nearestResonance(c,resistances)}<br>Put 候選牆／技術支撐共振：${nearestResonance(p,supports)}</p>`;
+ }).join("")||"<p>無有效未到期合約可供共振比對。</p>";
+ const longPlan=["longEntry","longStop","longT1","longT2","longT3"].map(num),shortPlan=["shortEntry","shortStop","shortT1","shortT2","shortT3"].map(num);
+ function planText(label,plan,isLong){
+  const [entry,stop,t1,t2,t3]=plan;
+  if(plan.some(x=>x===null))return `${label}：無法判定完整交易計畫。請填入進場、結構停損及三段停利價，不以籌碼牆自動推估。`;
+  const valid=isLong?(stop<entry&&t1>entry&&t2>=t1&&t3>=t2):(stop>entry&&t1<entry&&t2<=t1&&t3<=t2);
+  return `${label}：規劃進場 ${fmt(entry)}；結構停損 ${fmt(stop)}；停利一 ${fmt(t1)}、停利二 ${fmt(t2)}、停利三 ${fmt(t3)}。${valid?"價位方向檢查通過。":"警示：價位排列與多空方向不一致，請檢查輸入。"}`;
+ }
+ const longAligned=trend==="偏多"&&structure==="偏多",shortAligned=trend==="偏空"&&structure==="偏空";
+ const conflict=structure==="衝突"||(trend==="偏多"&&structure==="偏空")||(trend==="偏空"&&structure==="偏多");
+ const longConfirm=longAligned&&trigger==="多方確認",shortConfirm=shortAligned&&trigger==="空方確認";
+ function scenario(title,condition,plan,invalid){return `<div class="kpi" style="margin-top:8px"><strong style="font-size:15px">${title}</strong><p>${condition}</p><p>${plan}</p><p class="muted">失效條件：${invalid}</p></div>`}
+ const longScenario=scenario("多方情境",conflict?"15 分與 5 分結構衝突，先等待方向一致。":longAligned?(longConfirm?"15 分偏多、5 分多方結構，且 1 分已有多方確認；仍須核對成交量與進場價位。":"15 分與 5 分偏多，但 1 分尚未完成多方確認，等待突破、回測不破或支撐止跌訊號。"):"趨勢與結構尚未同時偏多，暫不視為有效多方條件。",planText("多方計畫",longPlan,true),"跌破所採用的結構低點／技術支撐，或 15 分趨勢轉空；若 1 分確認訊號消失，不追價。");
+ const shortScenario=scenario("空方情境",conflict?"15 分與 5 分結構衝突，先等待方向一致。":shortAligned?(shortConfirm?"15 分偏空、5 分空方結構，且 1 分已有空方確認；仍須核對成交量與進場價位。":"15 分與 5 分偏空，但 1 分尚未完成空方確認，等待跌破、反彈不過或壓力轉弱訊號。"):"趨勢與結構尚未同時偏空，暫不視為有效空方條件。",planText("空方計畫",shortPlan,false),"突破所採用的結構高點／技術壓力，或 15 分趨勢轉多；若 1 分確認訊號消失，不追空。");
+ const rangeScenario=scenario("區間情境",trend==="區間"||structure==="區間"?"目前至少一個週期判定區間整理。以箱型上緣、下緣及大量成交區作為觀察，不在區間中央追價。":"目前未明確判定區間；若 15 分與 5 分方向不一致，先列為等待確認，不強行歸類。","靠近支撐且 1 分止跌才評估多方；靠近壓力且 1 分轉弱才評估空方；突破箱型後等待回測確認。","有效突破／跌破區間邊界且回測成立，或區間高低點結構改變。");
+ let positionText=spot===null?"未輸入台指參考價，無法判定現價與籌碼牆的相對位置。":`台指參考價 ${fmt(spot)}。`;
+ if(spot!==null&&expiryGroups.length)positionText+=expiryGroups.map(item=>{const c=sideStats(item.rows,"買權").wall,p=sideStats(item.rows,"賣權").wall;return `${item.code}（${item.type}）：Call 候選牆 ${c?`${fmt(c.strike)}（現價${spot>c.strike?"在上方":spot<c.strike?"在下方":"相同"}）`:"無法判定"}；Put 候選牆 ${p?`${fmt(p.strike)}（現價${spot>p.strike?"在上方":spot<p.strike?"在下方":"相同"}）`:"無法判定"}。`}).join(" ");
+ const priorNote="OI 增減：若匯入資料只有單一交易日，無法計算前一交易日同到期日、同履約價 OI 變化；需匯入前一交易日資料才能比較。";
+ $("bOutput").innerHTML=`<h3>三、到期日獨立籌碼分析</h3><p>資料基準日：${esc(baseDate||"無法判定")}；OI 使用一般盤；成交量使用「${esc(volumeSession==="both"?"日盤＋夜盤合計":volumeSession)}」。月選、週選及不同到期日分開統計。</p>${allExpiryCards||'<div class="warn" style="padding:10px;border-radius:8px">沒有找到尚未到期且可辨識的合約。請檢查到期月份代碼及到期日。</div>'}
+ <h3>四、現價與籌碼牆位置</h3><p>${esc(positionText)}</p><h3>五、籌碼牆 × 技術支撐壓力共振</h3><p>共振容許差距：${fmt(tolerance)} 點。只比較同一到期日的候選牆與你輸入的技術價位；共振代表觀察區，不代表必然反轉。</p>${resonance}
+ <h3>六、15 分趨勢／5 分結構／1 分進場檢查</h3><p>15 分趨勢：<b>${esc(trend)}</b>；5 分結構：<b>${esc(structure)}</b>；1 分進場確認：<b>${esc(trigger)}</b>。</p><p>${conflict?"<b class='red'>趨勢與結構衝突：暫停方向性進場，等待 15 分與 5 分重新一致。</b>":longAligned?"15 分與 5 分目前偏多一致。":shortAligned?"15 分與 5 分目前偏空一致。":"尚未形成明確同向結構，等待確認。"}</p>
+ <h3>七、下一交易時段三種情境與交易計畫</h3>${bias!=="只找空方"?longScenario:"<p>依交易偏好設定，暫不列多方計畫。</p>"}${bias!=="只找多方"?shortScenario:"<p>依交易偏好設定，暫不列空方計畫。</p>"}${rangeScenario}
+ <div class="warn" style="padding:10px;border-radius:10px;margin-top:10px">資料限制：系統沒有即時台指行情、逐根 K 棒、完整 Greeks／IV 與造市商方向部位，因此不會自動判斷即時突破或輸出 GEX／Gamma Flip。1 分 K 訊號、均線斜率／扣抵、成交量是否放大，須由使用者依圖表確認。${priorNote}</div>`;
+ bReportText=$("bOutput").innerText;
 });
-$("download").addEventListener("click",()=>{if(!reportText){alert("請先匯入資料");return}const b=new Blob([reportText],{type:"text/plain;charset=utf-8"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="TXO_籌碼分析摘要.txt";a.click();URL.revokeObjectURL(a.href)});
+$("download").addEventListener("click",()=>{if(!reportText){alert("請先匯入資料");return}const b=new Blob([reportText+(bReportText?"\n\n========== B版技術決策報告 ==========\n"+bReportText:"")],{type:"text/plain;charset=utf-8"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="TXO_籌碼分析摘要.txt";a.click();URL.revokeObjectURL(a.href)});
 $("csv").addEventListener("click",()=>{if(!txoRows.length){alert("請先匯入資料");return}const gen=txoRows.filter(r=>r.TradingSession==="一般");const m=groupBy(gen,r=>r["ContractMonth(Week)"]+"|"+r.StrikePrice);let lines=["到期月份,履約價,Call Volume(一般盤),Put Volume(一般盤),Call OI,Put OI"];for(const [k,rs] of m){const [month,strike]=k.split("|");const c=rs.filter(r=>r.CallPut==="買權"),p=rs.filter(r=>r.CallPut==="賣權");lines.push([month,strike,sum(c,"Volume"),sum(p,"Volume"),sum(c,"OpenInterest"),sum(p,"OpenInterest")].join(","))}const blob=new Blob(["\ufeff"+lines.join("\n")],{type:"text/csv;charset=utf-8"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="TXO_履約價籌碼統計.csv";a.click();URL.revokeObjectURL(a.href)});
 </script>
 </body>
